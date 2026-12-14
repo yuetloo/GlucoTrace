@@ -1,0 +1,6 @@
+{
+  "name": "GlucoTrace",
+  "description": "Static LibreView CSV glucose analyzer for logging meals and insulin doses to visualize post-meal trends and glycemic correlations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
