@@ -178,7 +178,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
   const xTicks = useMemo(() => {
     const hours = spanMs / (3600 * 1000);
     const stepHours =
-      hours <= 26 ? 3 : hours <= 76 ? 12 : hours <= 180 ? 24 : 48;
+      hours <= 14 ? 2 : hours <= 26 ? 3 : hours <= 76 ? 12 : hours <= 180 ? 24 : 48;
     const stepMs = stepHours * 3600 * 1000;
 
     const first = new Date(windowStart);

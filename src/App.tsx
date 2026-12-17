@@ -1,5 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  Plus,
+  X,
+} from 'lucide-react';
 import {
   AppDataset,
   GlucoseReading,
@@ -11,15 +18,23 @@ import {
 import { createSampleDataset } from './data/sampleData';
 import { computeSummaryMetrics } from './utils/analytics';
 import { CsvParseResult } from './utils/libreCsvParser';
-import { SummaryMetricsBar } from './components/SummaryMetricsBar';
+import { SummaryView } from './components/SummaryView';
 import { GlucoseTimelineChart } from './components/GlucoseTimelineChart';
 import { CorrelationsView } from './components/CorrelationsView';
 import { LogbookView } from './components/LogbookView';
 import { ImportExportView } from './components/ImportExportView';
 import { EditingTarget, EntryModal } from './components/EntryModal';
 
-type ActiveTab = 'timeline' | 'correlations' | 'logbook' | 'import';
-type RangePreset = '24h' | '3d' | '7d' | '14d' | 'all';
+type ActiveTab = 'timeline' | 'summary' | 'correlations' | 'logbook' | 'import';
+type RangePreset = '12h' | '24h' | '3d' | '7d' | '14d' | 'all';
+
+const NAV_ITEMS: ReadonlyArray<{ id: ActiveTab; label: string }> = [
+  { id: 'timeline', label: 'Timeline' },
+  { id: 'summary', label: 'Summary' },
+  { id: 'correlations', label: 'Correlations' },
+  { id: 'logbook', label: 'Logbook' },
+  { id: 'import', label: 'Import CSV' },
+];
 
 const STORAGE_KEY_DATA = 'glucotrace_dataset_v1';
 const STORAGE_KEY_UNIT = 'glucotrace_unit_v1';
@@ -62,6 +77,7 @@ function loadInitialUnit(): GlucoseUnit {
 }
 
 const PRESET_MS: Record<Exclude<RangePreset, 'all'>, number> = {
+  '12h': 12 * 3600 * 1000,
   '24h': 24 * 3600 * 1000,
   '3d': 3 * 24 * 3600 * 1000,
   '7d': 7 * 24 * 3600 * 1000,
@@ -72,8 +88,10 @@ export default function App() {
   const [dataset, setDataset] = useState<AppDataset>(() => loadInitialDataset());
   const [unit, setUnit] = useState<GlucoseUnit>(() => loadInitialUnit());
   const [activeTab, setActiveTab] = useState<ActiveTab>('timeline');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [rangePreset, setRangePreset] = useState<RangePreset>('7d');
+  const [rangePreset, setRangePreset] = useState<RangePreset>('12h');
   const [windowOffsetSteps, setWindowOffsetSteps] = useState(0);
 
   const [overlays, setOverlays] = useState({
@@ -105,6 +123,27 @@ export default function App() {
       // ignore
     }
   }, [unit]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(e.target as Node)
+      ) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [mobileMenuOpen]);
 
   // Sorted arrays
   const allReadingsSorted = useMemo(
@@ -223,6 +262,27 @@ export default function App() {
   );
 
   const windowLabel = useMemo(() => {
+    const spanHours = (windowEnd - windowStart) / (3600 * 1000);
+    if (spanHours <= 36) {
+      const startD = new Date(windowStart);
+      const endD = new Date(windowEnd);
+      const sameDay =
+        startD.getFullYear() === endD.getFullYear() &&
+        startD.getMonth() === endD.getMonth() &&
+        startD.getDate() === endD.getDate();
+
+      const dateFmt = (d: Date) =>
+        d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const timeFmt = (d: Date) =>
+        d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+      if (sameDay) {
+        return `${dateFmt(startD)}, ${timeFmt(startD)} – ${timeFmt(endD)}`;
+      }
+      return `${dateFmt(startD)} ${timeFmt(startD)} – ${dateFmt(endD)} ${timeFmt(
+        endD
+      )}`;
+    }
     const fmt = (ts: number) =>
       new Date(ts).toLocaleDateString(undefined, {
         month: 'short',
@@ -448,41 +508,38 @@ export default function App() {
         nativeUnit: result.detectedUnit,
       };
     });
-    setRangePreset('7d');
+    setRangePreset('12h');
     setWindowOffsetSteps(0);
     setActiveTab('timeline');
   };
+
+  const activeNavLabel =
+    NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Timeline';
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* 3-Zone Top Bar Contract */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setActiveTab('timeline');
+              setMobileMenuOpen(false);
             }}
-            className="text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="text-base sm:text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             GlucoTrace
           </a>
 
-          {/* Zone 2: 4 Single-line Nav Links */}
+          {/* Zone 2 (Desktop): 5 Single-line Nav Links */}
           <nav
             aria-label="Primary sections"
-            className="flex items-center gap-5 sm:gap-7 overflow-x-auto"
+            className="hidden md:flex items-center gap-6"
           >
-            {(
-              [
-                { id: 'timeline', label: 'Timeline' },
-                { id: 'correlations', label: 'Correlations' },
-                { id: 'logbook', label: 'Logbook' },
-                { id: 'import', label: 'Import CSV' },
-              ] as const
-            ).map((nav) => {
+            {NAV_ITEMS.map((nav) => {
               const active = activeTab === nav.id;
               return (
                 <button
@@ -501,12 +558,71 @@ export default function App() {
             })}
           </nav>
 
+          {/* Zone 2 (Mobile): Dropdown Menu List */}
+          <div ref={mobileMenuRef} className="relative md:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              aria-expanded={mobileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Open navigation menu"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              {mobileMenuOpen ? (
+                <X className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+              ) : (
+                <Menu className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+              )}
+              <span>{activeNavLabel}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
+                  mobileMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {mobileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Mobile navigation"
+                className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-48 bg-white border border-slate-200 rounded-lg shadow-lg py-1.5 z-40"
+              >
+                {NAV_ITEMS.map((nav) => {
+                  const active = activeTab === nav.id;
+                  return (
+                    <button
+                      key={nav.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveTab(nav.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors flex items-center justify-between ${
+                        active
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      <span>{nav.label}</span>
+                      {active && (
+                        <span className="text-xs font-mono text-blue-600">
+                          Active
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Zone 3: 1 Primary Action */}
           <div className="shrink-0">
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Log Entry</span>
@@ -524,25 +640,25 @@ export default function App() {
             {activeTab !== 'import' && (
               <>
                 <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-md">
-                  {(['24h', '3d', '7d', '14d', 'all'] as RangePreset[]).map(
-                    (preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          setRangePreset(preset);
-                          setWindowOffsetSteps(0);
-                        }}
-                        className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                          rangePreset === preset
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {preset === 'all' ? 'All' : preset}
-                      </button>
-                    )
-                  )}
+                  {(
+                    ['12h', '24h', '3d', '7d', '14d', 'all'] as RangePreset[]
+                  ).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setRangePreset(preset);
+                        setWindowOffsetSteps(0);
+                      }}
+                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                        rangePreset === preset
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {preset === 'all' ? 'All' : preset}
+                    </button>
+                  ))}
                 </div>
 
                 {rangePreset !== 'all' && (
@@ -645,33 +761,37 @@ export default function App() {
 
         {/* Active View Content */}
         {activeTab === 'timeline' && (
-          <div className="space-y-6">
-            <SummaryMetricsBar
-              metrics={summaryMetrics}
-              unit={unit}
-              windowLabel={windowLabel}
-            />
-            <GlucoseTimelineChart
-              readings={windowReadings}
-              allReadingsSorted={allReadingsSorted}
-              meals={windowMeals}
-              insulins={windowInsulins}
-              allInsulinsSorted={allInsulinsSorted}
-              notes={windowNotes}
-              windowStart={windowStart}
-              windowEnd={windowEnd}
-              unit={unit}
-              overlays={overlays}
-              onEditMeal={(meal) => {
-                setEditingTarget({ kind: 'meal', meal });
-                setModalOpen(true);
-              }}
-              onEditInsulin={(insulin) => {
-                setEditingTarget({ kind: 'insulin', insulin });
-                setModalOpen(true);
-              }}
-            />
-          </div>
+          <GlucoseTimelineChart
+            readings={windowReadings}
+            allReadingsSorted={allReadingsSorted}
+            meals={windowMeals}
+            insulins={windowInsulins}
+            allInsulinsSorted={allInsulinsSorted}
+            notes={windowNotes}
+            windowStart={windowStart}
+            windowEnd={windowEnd}
+            unit={unit}
+            overlays={overlays}
+            onEditMeal={(meal) => {
+              setEditingTarget({ kind: 'meal', meal });
+              setModalOpen(true);
+            }}
+            onEditInsulin={(insulin) => {
+              setEditingTarget({ kind: 'insulin', insulin });
+              setModalOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'summary' && (
+          <SummaryView
+            metrics={summaryMetrics}
+            readings={windowReadings}
+            meals={windowMeals}
+            insulins={windowInsulins}
+            unit={unit}
+            windowLabel={windowLabel}
+          />
         )}
 
         {activeTab === 'correlations' && (
@@ -716,12 +836,12 @@ export default function App() {
             onApplyCsvImport={handleApplyCsvImport}
             onRestoreJsonBackup={(next) => {
               setDataset(next);
-              setRangePreset('7d');
+              setRangePreset('12h');
               setWindowOffsetSteps(0);
             }}
             onResetToSample={() => {
               setDataset(createSampleDataset());
-              setRangePreset('7d');
+              setRangePreset('12h');
               setWindowOffsetSteps(0);
             }}
             onClearAll={() => {
