@@ -110,7 +110,7 @@ export default function App() {
   const periodMenuRef = useRef<HTMLDivElement | null>(null);
   const optionsMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [rangePreset, setRangePreset] = useState<RangePreset>('12h');
+  const [rangePreset, setRangePreset] = useState<RangePreset>('24h');
   const [windowOffsetSteps, setWindowOffsetSteps] = useState(0);
 
   const [overlays, setOverlays] = useState({
@@ -535,7 +535,7 @@ export default function App() {
         nativeUnit: result.detectedUnit,
       };
     });
-    setRangePreset('12h');
+    setRangePreset('24h');
     setWindowOffsetSteps(0);
     setActiveTab('timeline');
   };
@@ -970,12 +970,12 @@ export default function App() {
             onApplyCsvImport={handleApplyCsvImport}
             onRestoreJsonBackup={(next) => {
               setDataset(next);
-              setRangePreset('12h');
+              setRangePreset('24h');
               setWindowOffsetSteps(0);
             }}
             onResetToSample={() => {
               setDataset(createSampleDataset());
-              setRangePreset('12h');
+              setRangePreset('24h');
               setWindowOffsetSteps(0);
             }}
             onClearAll={() => {
