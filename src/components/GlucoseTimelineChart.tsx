@@ -417,7 +417,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
   const traceBadge = useMemo(() => {
     if (!hoverInfo) return null;
     const lineX = xScale(hoverInfo.ts);
-    const badgeW = isCompact ? 156 : 186;
+    const badgeW = isCompact ? 188 : 224;
     const badgeH = 44;
     const minX = padLeft;
     const maxX = Math.max(padLeft, padLeft + plotW - badgeW);
@@ -425,10 +425,21 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
     const boxY = 6;
     const tone =
       hoverInfo.glucose !== null ? getGlucoseTone(hoverInfo.glucose) : null;
-    const timeLabel = new Date(hoverInfo.ts).toLocaleTimeString(undefined, {
+
+    const d = new Date(hoverInfo.ts);
+    const now = new Date();
+    const isToday =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const dateLabel = isToday
+      ? 'Today'
+      : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const timeStr = d.toLocaleTimeString(undefined, {
       hour: 'numeric',
       minute: '2-digit',
     });
+    const timeLabel = `${dateLabel}, ${timeStr}`;
 
     return {
       lineX,
