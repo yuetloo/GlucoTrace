@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Menu,
   Plus,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
@@ -34,6 +36,19 @@ const NAV_ITEMS: ReadonlyArray<{ id: ActiveTab; label: string }> = [
   { id: 'correlations', label: 'Correlations' },
   { id: 'logbook', label: 'Logbook' },
   { id: 'import', label: 'Import Data' },
+];
+
+const PERIOD_OPTIONS: ReadonlyArray<{
+  id: RangePreset;
+  shortLabel: string;
+  label: string;
+}> = [
+  { id: '12h', shortLabel: '12h', label: '12 hours' },
+  { id: '24h', shortLabel: '24h', label: '24 hours' },
+  { id: '3d', shortLabel: '3d', label: '3 days' },
+  { id: '7d', shortLabel: '7d', label: '7 days' },
+  { id: '14d', shortLabel: '14d', label: '14 days' },
+  { id: 'all', shortLabel: 'All', label: 'All data' },
 ];
 
 const STORAGE_KEY_DATA = 'glucotrace_dataset_v1';
@@ -89,7 +104,11 @@ export default function App() {
   const [unit, setUnit] = useState<GlucoseUnit>(() => loadInitialUnit());
   const [activeTab, setActiveTab] = useState<ActiveTab>('timeline');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const periodMenuRef = useRef<HTMLDivElement | null>(null);
+  const optionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [rangePreset, setRangePreset] = useState<RangePreset>('12h');
   const [windowOffsetSteps, setWindowOffsetSteps] = useState(0);
@@ -125,17 +144,25 @@ export default function App() {
   }, [unit]);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!mobileMenuOpen && !periodMenuOpen && !optionsMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (
-        mobileMenuRef.current &&
-        !mobileMenuRef.current.contains(e.target as Node)
-      ) {
+      const target = e.target as Node;
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(target)) {
         setMobileMenuOpen(false);
+      }
+      if (periodMenuRef.current && !periodMenuRef.current.contains(target)) {
+        setPeriodMenuOpen(false);
+      }
+      if (optionsMenuRef.current && !optionsMenuRef.current.contains(target)) {
+        setOptionsMenuOpen(false);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setPeriodMenuOpen(false);
+        setOptionsMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEscape);
@@ -143,7 +170,7 @@ export default function App() {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, periodMenuOpen, optionsMenuOpen]);
 
   // Sorted arrays
   const allReadingsSorted = useMemo(
@@ -517,7 +544,7 @@ export default function App() {
     NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Timeline';
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-[100dvh] flex flex-col bg-slate-50 text-slate-900">
       {/* 3-Zone Top Bar Contract */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-8">
@@ -632,47 +659,86 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Workspace Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* Left: Dataset Metadata & Window Controls */}
-          <div className="flex flex-wrap items-center gap-3">
+      <main
+        className={`flex-1 flex flex-col w-full mx-auto px-3 sm:px-6 ${
+          activeTab === 'timeline'
+            ? 'max-w-[1440px] py-3 sm:py-4 space-y-3'
+            : 'max-w-[1320px] py-6 space-y-6'
+        }`}
+      >
+        {/* Single-Row Compact Workspace Toolbar */}
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          {/* Left: Period Dropdown & Window Stepper */}
+          <div className="flex items-center gap-2 min-w-0">
             {activeTab !== 'import' && (
               <>
-                <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-md">
-                  {(
-                    ['12h', '24h', '3d', '7d', '14d', 'all'] as RangePreset[]
-                  ).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => {
-                        setRangePreset(preset);
-                        setWindowOffsetSteps(0);
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                        rangePreset === preset
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
+                <div ref={periodMenuRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPeriodMenuOpen((o) => !o);
+                      setOptionsMenuOpen(false);
+                    }}
+                    aria-expanded={periodMenuOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>
+                      {PERIOD_OPTIONS.find((p) => p.id === rangePreset)
+                        ?.shortLabel ?? rangePreset}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                        periodMenuOpen ? 'rotate-180' : ''
                       }`}
+                    />
+                  </button>
+
+                  {periodMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Select time period"
+                      className="absolute left-0 top-full mt-1.5 w-36 bg-white border border-slate-200 rounded-lg shadow-lg py-1 z-30"
                     >
-                      {preset === 'all' ? 'All' : preset}
-                    </button>
-                  ))}
+                      {PERIOD_OPTIONS.map((opt) => {
+                        const active = rangePreset === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setRangePreset(opt.id);
+                              setWindowOffsetSteps(0);
+                              setPeriodMenuOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center justify-between transition-colors ${
+                              active
+                                ? 'bg-blue-50 text-blue-700'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {active && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {rangePreset !== 'all' && (
-                  <div className="inline-flex items-center bg-white border border-slate-200 rounded-md">
+                  <div className="inline-flex items-center bg-white border border-slate-200 rounded-md min-w-0">
                     <button
                       type="button"
                       onClick={() => setWindowOffsetSteps((s) => s + 1)}
                       disabled={windowStart <= dataMinTs}
                       aria-label="Previous time window"
-                      className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35"
+                      className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35 shrink-0"
                     >
-                      <ChevronLeft className="w-4 h-4" />
+                      <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="px-2 text-xs font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                    <span className="px-1.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-700 truncate">
                       {windowLabel}
                     </span>
                     <button
@@ -682,16 +748,20 @@ export default function App() {
                       }
                       disabled={windowOffsetSteps === 0 || windowEnd >= dataMaxTs}
                       aria-label="Next time window"
-                      className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35"
+                      className="p-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-35 shrink-0"
                     >
-                      <ChevronRight className="w-4 h-4" />
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 )}
               </>
             )}
 
-            <div className="text-xs text-slate-500 flex items-center gap-2">
+            <div
+              className={`text-xs text-slate-500 items-center gap-2 ${
+                activeTab === 'timeline' ? 'hidden xl:flex' : 'hidden md:flex'
+              }`}
+            >
               <span className="font-medium text-slate-700">
                 {dataset.datasetLabel}
               </span>
@@ -706,56 +776,120 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Overlay toggles (on Timeline) + Unit Switch */}
-          <div className="flex flex-wrap items-center gap-3">
-            {activeTab === 'timeline' && (
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-md">
-                {(
-                  [
-                    { key: 'targetBand', label: 'Target' },
-                    { key: 'iobCurve', label: 'IOB' },
-                    { key: 'meals', label: 'Meals' },
-                    { key: 'insulins', label: 'Insulin' },
-                    { key: 'scans', label: 'Scans' },
-                  ] as const
-                ).map((ov) => (
+          {/* Right: Options Dropdown (Overlays + Unit) on Timeline, Unit Switch on other tabs */}
+          <div className="flex items-center gap-2 shrink-0">
+            {activeTab === 'timeline' ? (
+              <div ref={optionsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsMenuOpen((o) => !o);
+                    setPeriodMenuOpen(false);
+                  }}
+                  aria-expanded={optionsMenuOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Options</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                      optionsMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {optionsMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Graph display options"
+                    className="absolute right-0 top-full mt-1.5 w-56 bg-white border border-slate-200 rounded-lg shadow-lg p-2 z-30 space-y-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="px-2 py-1 text-[11px] font-medium text-slate-400">
+                        Graph Overlays
+                      </div>
+                      {(
+                        [
+                          { key: 'targetBand', label: 'Target range' },
+                          { key: 'iobCurve', label: 'Insulin on board (IOB)' },
+                          { key: 'meals', label: 'Meal markers' },
+                          { key: 'insulins', label: 'Insulin markers' },
+                          { key: 'scans', label: 'Sensor scans' },
+                        ] as const
+                      ).map((ov) => {
+                        const enabled = overlays[ov.key];
+                        return (
+                          <button
+                            key={ov.key}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={enabled}
+                            onClick={() =>
+                              setOverlays((prev) => ({
+                                ...prev,
+                                [ov.key]: !prev[ov.key],
+                              }))
+                            }
+                            className="w-full px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded flex items-center justify-between transition-colors"
+                          >
+                            <span>{ov.label}</span>
+                            <span
+                              className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                                enabled
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {enabled && <Check className="w-3 h-3" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200 space-y-1.5 px-2 pb-1">
+                      <div className="text-[11px] font-medium text-slate-400">
+                        Glucose Unit
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 rounded-md">
+                        {(['mg/dL', 'mmol/L'] as GlucoseUnit[]).map((u) => (
+                          <button
+                            key={u}
+                            type="button"
+                            onClick={() => setUnit(u)}
+                            className={`py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap ${
+                              unit === u
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {u}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-md">
+                {(['mg/dL', 'mmol/L'] as GlucoseUnit[]).map((u) => (
                   <button
-                    key={ov.key}
+                    key={u}
                     type="button"
-                    onClick={() =>
-                      setOverlays((prev) => ({
-                        ...prev,
-                        [ov.key]: !prev[ov.key],
-                      }))
-                    }
-                    className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                      overlays[ov.key]
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-400 hover:text-slate-700'
+                    onClick={() => setUnit(u)}
+                    className={`px-2.5 py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                      unit === u
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {ov.label}
+                    {u}
                   </button>
                 ))}
               </div>
             )}
-
-            <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-md">
-              {(['mg/dL', 'mmol/L'] as GlucoseUnit[]).map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  onClick={() => setUnit(u)}
-                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                    unit === u
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {u}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 
@@ -858,23 +992,25 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-auto">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <span>
-            GlucoTrace · Client-side LibreView CSV & glycemic correlation analyzer (informational only, not medical advice)
-          </span>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab('import')}
-              className="hover:text-slate-900 transition-colors"
-            >
-              Import / Backup Data
-            </button>
+      {/* Quiet Footer (hidden on Timeline so graph fills full screen) */}
+      {activeTab !== 'timeline' && (
+        <footer className="border-t border-slate-200 bg-white mt-auto">
+          <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+            <span>
+              GlucoTrace · Client-side LibreView CSV & glycemic correlation analyzer (informational only, not medical advice)
+            </span>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setActiveTab('import')}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Import / Backup Data
+              </button>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
+      )}
 
       {/* Log / Edit Entry Modal */}
       <EntryModal

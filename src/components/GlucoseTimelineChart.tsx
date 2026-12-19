@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   GlucoseReading,
   GlucoseUnit,
@@ -46,6 +46,34 @@ interface SelectedEvent {
   timestamp: number;
 }
 
+function findNearestReading(
+  ts: number,
+  sortedReadings: GlucoseReading[],
+  maxDistMs = 12 * 60 * 1000
+): GlucoseReading | null {
+  if (sortedReadings.length === 0) return null;
+  let lo = 0;
+  let hi = sortedReadings.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedReadings[mid].timestamp === ts) return sortedReadings[mid];
+    if (sortedReadings[mid].timestamp < ts) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  const prev = hi >= 0 ? sortedReadings[hi] : null;
+  const next = lo < sortedReadings.length ? sortedReadings[lo] : null;
+  let best: GlucoseReading | null = null;
+  let bestDiff = maxDistMs;
+  if (prev && Math.abs(ts - prev.timestamp) <= bestDiff) {
+    best = prev;
+    bestDiff = Math.abs(ts - prev.timestamp);
+  }
+  if (next && Math.abs(next.timestamp - ts) <= bestDiff) {
+    best = next;
+  }
+  return best;
+}
+
 export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
   readings,
   allReadingsSorted,
@@ -60,18 +88,46 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
   onEditMeal,
   onEditInsulin,
 }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const lastHapticKeyRef = useRef<string | null>(null);
+  const lastHapticAtRef = useRef<number>(0);
+
+  const [dims, setDims] = useState({ width: 1120, height: 520 });
   const [hoverTs, setHoverTs] = useState<number | null>(null);
+  const [isScrubbingTouch, setIsScrubbingTouch] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<SelectedEvent | null>(null);
 
-  const width = 1120;
-  const height = 400;
-  const padLeft = 54;
-  const padRight = 52;
-  const padTop = 44; // Space for meal & insulin event markers
-  const padBottom = 38;
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
+  // Dynamically measure container so the graph fills available screen height cleanly
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setDims({
+          width: Math.round(rect.width),
+          height: Math.max(320, Math.round(rect.height)),
+        });
+      }
+    };
+
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const width = dims.width;
+  const height = dims.height;
+  const isCompact = width < 560;
+  const padLeft = isCompact ? 38 : 52;
+  const padRight = overlays.iobCurve ? (isCompact ? 38 : 50) : 16;
+  const padTop = 64; // Headroom for floating trace readout + meal/insulin markers
+  const padBottom = 32;
+  const plotW = Math.max(120, width - padLeft - padRight);
+  const plotH = Math.max(160, height - padTop - padBottom);
 
   const spanMs = Math.max(60 * 60 * 1000, windowEnd - windowStart);
 
@@ -98,7 +154,9 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
 
   // Build segmented SVG paths (break segments across >45min gaps)
   const historicPaths = useMemo(() => {
-    const pts = readings.filter((r) => r.type === 'historic' || r.type === 'strip');
+    const pts = readings.filter(
+      (r) => r.type === 'historic' || r.type === 'strip'
+    );
     const sourcePts = pts.length > 0 ? pts : readings;
     const segments: string[] = [];
     let currentPath = '';
@@ -118,7 +176,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
     }
     if (currentPath) segments.push(currentPath);
     return segments;
-  }, [readings, windowStart, windowEnd, yMin, yMax]);
+  }, [readings, windowStart, windowEnd, yMin, yMax, width, height, overlays.iobCurve]);
 
   const scanPoints = useMemo(
     () =>
@@ -149,11 +207,10 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
     }
 
     const iobScaleMax = Math.ceil(maxIob * 1.15);
-    const iobZoneHeight = plotH * 0.28;
+    const iobZoneHeight = plotH * 0.25;
     const baseY = padTop + plotH;
 
-    const iobY = (val: number) =>
-      baseY - (val / iobScaleMax) * iobZoneHeight;
+    const iobY = (val: number) => baseY - (val / iobScaleMax) * iobZoneHeight;
 
     let path = '';
     samples.forEach((s, idx) => {
@@ -172,13 +229,25 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
         : '';
 
     return { path, areaPath, maxIob: iobScaleMax };
-  }, [overlays.iobCurve, allInsulinsSorted, windowStart, spanMs, plotH]);
+  }, [overlays.iobCurve, allInsulinsSorted, windowStart, spanMs, plotH, width]);
 
   // X-axis ticks
   const xTicks = useMemo(() => {
     const hours = spanMs / (3600 * 1000);
     const stepHours =
-      hours <= 14 ? 2 : hours <= 26 ? 3 : hours <= 76 ? 12 : hours <= 180 ? 24 : 48;
+      hours <= 14
+        ? isCompact
+          ? 3
+          : 2
+        : hours <= 26
+          ? isCompact
+            ? 4
+            : 3
+          : hours <= 76
+            ? 12
+            : hours <= 180
+              ? 24
+              : 48;
     const stepMs = stepHours * 3600 * 1000;
 
     const first = new Date(windowStart);
@@ -205,7 +274,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
       ticks.push({ ts: t, label, isMidnight });
     }
     return ticks;
-  }, [windowStart, windowEnd, spanMs]);
+  }, [windowStart, windowEnd, spanMs, isCompact]);
 
   // Y-axis ticks
   const yTicks = useMemo(() => {
@@ -213,19 +282,115 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
     return candidates.filter((v) => v >= yMin + 5 && v <= yMax - 5);
   }, [yMin, yMax]);
 
-  // Hover inspection
+  // Hover / Trace inspection (snaps to real reading when close, else interpolates)
   const hoverInfo = useMemo(() => {
     if (hoverTs === null) return null;
-    const glucose = interpolateGlucoseAt(hoverTs, allReadingsSorted);
-    const iob = computeIOBAt(hoverTs, allInsulinsSorted);
+    const snapped = findNearestReading(hoverTs, allReadingsSorted);
+    const displayTs = snapped ? snapped.timestamp : hoverTs;
+    const glucose = snapped
+      ? snapped.valueMgDl
+      : interpolateGlucoseAt(hoverTs, allReadingsSorted);
+    const iob = computeIOBAt(displayTs, allInsulinsSorted);
     const nearbyMeal = meals.find(
-      (m) => Math.abs(m.timestamp - hoverTs) <= 25 * 60 * 1000
+      (m) => Math.abs(m.timestamp - displayTs) <= 25 * 60 * 1000
     );
     const nearbyInsulin = insulins.find(
-      (i) => Math.abs(i.timestamp - hoverTs) <= 25 * 60 * 1000
+      (i) => Math.abs(i.timestamp - displayTs) <= 25 * 60 * 1000
     );
-    return { ts: hoverTs, glucose, iob, nearbyMeal, nearbyInsulin };
+    return {
+      ts: displayTs,
+      snappedId: snapped?.id ?? null,
+      glucose,
+      iob,
+      nearbyMeal,
+      nearbyInsulin,
+    };
   }, [hoverTs, allReadingsSorted, allInsulinsSorted, meals, insulins]);
+
+  // Trigger haptic feedback (on supported browsers such as Android Chrome) when tracing steps across readings
+  const triggerTraceHaptic = (ts: number, isInitialTouch: boolean) => {
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.vibrate !== 'function'
+    ) {
+      return;
+    }
+    const snapped = findNearestReading(ts, allReadingsSorted);
+    const stepKey = snapped
+      ? snapped.id
+      : `bucket-${Math.round(ts / (10 * 60 * 1000))}`;
+
+    const now = performance.now();
+    if (isInitialTouch) {
+      lastHapticKeyRef.current = stepKey;
+      lastHapticAtRef.current = now;
+      navigator.vibrate(6);
+      return;
+    }
+
+    if (
+      stepKey !== lastHapticKeyRef.current &&
+      now - lastHapticAtRef.current >= 35
+    ) {
+      lastHapticKeyRef.current = stepKey;
+      lastHapticAtRef.current = now;
+      const outOfRange =
+        snapped && (snapped.valueMgDl < 70 || snapped.valueMgDl > 250);
+      navigator.vibrate(outOfRange ? 10 : 4);
+    }
+  };
+
+  const computeTsFromPointer = (clientX: number): number | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const relX = ((clientX - rect.left) / rect.width) * width;
+    if (relX < padLeft || relX > padLeft + plotW) return null;
+    return windowStart + ((relX - padLeft) / plotW) * spanMs;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    const ts = computeTsFromPointer(e.clientX);
+    if (ts === null) return;
+    if (e.pointerType !== 'mouse') {
+      setIsScrubbingTouch(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+      triggerTraceHaptic(ts, true);
+    }
+    setHoverTs(ts);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const ts = computeTsFromPointer(e.clientX);
+    if (ts === null) {
+      if (e.pointerType === 'mouse') setHoverTs(null);
+      return;
+    }
+    if (e.pointerType !== 'mouse' || isScrubbingTouch) {
+      triggerTraceHaptic(ts, false);
+    }
+    setHoverTs(ts);
+  };
+
+  const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType !== 'mouse') {
+      setIsScrubbingTouch(false);
+      setHoverTs(null);
+      lastHapticKeyRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   // Selected event inspection
   const selectedMealAnalysis: MealAnalysis | null = useMemo(() => {
@@ -245,86 +410,65 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
     return notes.find((n) => n.id === selectedEvent.id) || null;
   }, [selectedEvent, notes]);
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * width;
-    if (relX < padLeft || relX > padLeft + plotW) {
-      setHoverTs(null);
-      return;
-    }
-    const ts = windowStart + ((relX - padLeft) / plotW) * spanMs;
-    setHoverTs(ts);
-  };
-
   const targetTopY = yScale(180);
   const targetBotY = yScale(70);
 
+  // Compute clamped readout box position above the vertical trace line
+  const traceBadge = useMemo(() => {
+    if (!hoverInfo) return null;
+    const lineX = xScale(hoverInfo.ts);
+    const badgeW = isCompact ? 156 : 186;
+    const badgeH = 44;
+    const minX = padLeft;
+    const maxX = Math.max(padLeft, padLeft + plotW - badgeW);
+    const boxX = Math.max(minX, Math.min(maxX, lineX - badgeW / 2));
+    const boxY = 6;
+    const tone =
+      hoverInfo.glucose !== null ? getGlucoseTone(hoverInfo.glucose) : null;
+    const timeLabel = new Date(hoverInfo.ts).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+
+    return {
+      lineX,
+      boxX,
+      boxY,
+      badgeW,
+      badgeH,
+      tone,
+      timeLabel,
+    };
+  }, [hoverInfo, isCompact, padLeft, plotW, width, windowStart, spanMs]);
+
   return (
-    <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-      {/* Chart Header */}
-      <div className="px-4 lg:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Glucose Timeline & Event Overlay
-          </h2>
-          <p className="text-xs text-slate-500">
-            Click any meal or insulin marker to highlight its 4-hour post-event glucose window
-          </p>
-        </div>
-
-        {/* Clean unboxed legend */}
-        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-blue-600 inline-block" />
-            <span>CGM Trace</span>
-          </span>
-          {overlays.targetBand && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-2.5 bg-emerald-500/20 border border-emerald-600/30 inline-block" />
-              <span>Target ({unit === 'mg/dL' ? '70–180' : '3.9–10.0'})</span>
-            </span>
-          )}
-          {overlays.meals && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" />
-              <span>Meal</span>
-            </span>
-          )}
-          {overlays.insulins && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" />
-              <span>Insulin</span>
-            </span>
-          )}
-          {overlays.iobCurve && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-2 bg-violet-500/25 border-t border-violet-600 inline-block" />
-              <span>Est. IOB (u)</span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Main SVG Viewport */}
-      <div className="relative p-2 sm:p-4">
+    <section className="bg-white border border-slate-200 rounded-lg overflow-hidden flex-1 flex flex-col min-h-[460px]">
+      {/* Main Full-Height SVG Viewport */}
+      <div
+        ref={stageRef}
+        className="relative flex-1 min-h-[380px] w-full p-1 sm:p-2"
+      >
         {readings.length === 0 && meals.length === 0 && insulins.length === 0 ? (
-          <div className="h-[320px] flex flex-col items-center justify-center text-center px-4">
+          <div className="h-full min-h-[320px] flex flex-col items-center justify-center text-center px-4">
             <p className="text-sm font-medium text-slate-700">
               No readings in this time window
             </p>
             <p className="text-xs text-slate-500 mt-1 max-w-md">
-              Shift the date window above, switch to All Data, or import a LibreView CSV file to inspect glucose trends.
+              Shift the date window above, switch to All Data, or import a LibreView CSV or PDF to inspect glucose trends.
             </p>
           </div>
         ) : (
           <svg
             ref={svgRef}
             viewBox={`0 0 ${width} ${height}`}
-            className="w-full h-auto select-none cursor-crosshair overflow-visible"
+            className="w-full h-full block select-none cursor-crosshair touch-none"
+            onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerLeave={() => setHoverTs(null)}
+            onPointerUp={handlePointerUpOrCancel}
+            onPointerCancel={handlePointerUpOrCancel}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') setHoverTs(null);
+            }}
             role="img"
             aria-label="Continuous glucose monitor timeline with meal and insulin events"
           >
@@ -387,7 +531,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                     opacity={isBoundary ? 0.65 : 0.9}
                   />
                   <text
-                    x={padLeft - 8}
+                    x={padLeft - 6}
                     y={y + 3.5}
                     textAnchor="end"
                     className="fill-slate-500 text-[11px] font-mono tabular-nums"
@@ -431,7 +575,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
             {overlays.iobCurve && (
               <g>
                 <text
-                  x={padLeft + plotW + 8}
+                  x={padLeft + plotW + 6}
                   y={padTop + plotH}
                   textAnchor="start"
                   className="fill-violet-500 text-[10px] font-mono tabular-nums"
@@ -439,12 +583,12 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                   0u
                 </text>
                 <text
-                  x={padLeft + plotW + 8}
-                  y={padTop + plotH * 0.72 + 4}
+                  x={padLeft + plotW + 6}
+                  y={padTop + plotH * 0.75 + 4}
                   textAnchor="start"
                   className="fill-violet-500 text-[10px] font-mono tabular-nums"
                 >
-                  {iobData.maxIob}u IOB
+                  {iobData.maxIob}u
                 </text>
               </g>
             )}
@@ -481,7 +625,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                 d={d}
                 fill="none"
                 stroke="#2563eb"
-                strokeWidth={2}
+                strokeWidth={2.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -498,10 +642,10 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                     key={pt.id}
                     cx={cx}
                     cy={cy}
-                    r={3.5}
+                    r={4}
                     fill="#ffffff"
                     stroke={tone.stroke}
-                    strokeWidth={1.8}
+                    strokeWidth={2}
                   />
                 );
               })}
@@ -517,6 +661,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                 <g
                   key={n.id}
                   className="cursor-pointer"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() =>
                     setSelectedEvent(
                       isSelected
@@ -556,6 +701,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                   <g
                     key={ins.id}
                     className="cursor-pointer"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={() =>
                       setSelectedEvent(
                         isSelected
@@ -617,6 +763,7 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                   <g
                     key={meal.id}
                     className="cursor-pointer"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={() =>
                       setSelectedEvent(
                         isSelected
@@ -670,86 +817,131 @@ export const GlucoseTimelineChart: React.FC<GlucoseTimelineChartProps> = ({
                 );
               })}
 
-            {/* Interactive Crosshair */}
-            {hoverInfo && (
+            {/* LibreLinkUp-Style Vertical Trace Line & Reading Above Line */}
+            {hoverInfo && traceBadge && (
               <g className="pointer-events-none">
+                {/* Vertical trace line from badge down to bottom axis */}
                 <line
-                  x1={xScale(hoverInfo.ts)}
-                  y1={padTop}
-                  x2={xScale(hoverInfo.ts)}
+                  x1={traceBadge.lineX}
+                  y1={traceBadge.boxY + traceBadge.badgeH}
+                  x2={traceBadge.lineX}
                   y2={padTop + plotH}
-                  stroke="#334155"
-                  strokeWidth={1}
-                  strokeDasharray="3 3"
+                  stroke="#0f172a"
+                  strokeWidth={1.5}
                 />
+
+                {/* Active curve indicator dot */}
                 {hoverInfo.glucose !== null && (
-                  <circle
-                    cx={xScale(hoverInfo.ts)}
-                    cy={yScale(hoverInfo.glucose)}
-                    r={4.5}
-                    fill="#2563eb"
-                    stroke="#ffffff"
-                    strokeWidth={2}
-                  />
+                  <>
+                    <circle
+                      cx={traceBadge.lineX}
+                      cy={yScale(hoverInfo.glucose)}
+                      r={9}
+                      fill={traceBadge.tone?.stroke ?? '#2563eb'}
+                      opacity={0.18}
+                    />
+                    <circle
+                      cx={traceBadge.lineX}
+                      cy={yScale(hoverInfo.glucose)}
+                      r={5}
+                      fill={traceBadge.tone?.stroke ?? '#2563eb'}
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                    />
+                  </>
                 )}
+
+                {/* Floating Readout Box Directly Above Vertical Line */}
+                <g>
+                  <rect
+                    x={traceBadge.boxX}
+                    y={traceBadge.boxY}
+                    width={traceBadge.badgeW}
+                    height={traceBadge.badgeH}
+                    rx={6}
+                    fill="#0f172a"
+                    stroke="#334155"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={traceBadge.boxX + traceBadge.badgeW / 2}
+                    y={traceBadge.boxY + 19}
+                    textAnchor="middle"
+                    className="fill-white text-[14px] font-mono tabular-nums font-semibold"
+                  >
+                    {hoverInfo.glucose !== null
+                      ? `${formatGlucose(hoverInfo.glucose, unit)} ${unit}`
+                      : 'No Reading'}
+                  </text>
+                  <text
+                    x={traceBadge.boxX + traceBadge.badgeW / 2}
+                    y={traceBadge.boxY + 35}
+                    textAnchor="middle"
+                    className="fill-slate-300 text-[10px] font-mono tabular-nums"
+                  >
+                    {traceBadge.timeLabel}
+                    {hoverInfo.iob > 0
+                      ? ` · ${hoverInfo.iob.toFixed(1)}u IOB`
+                      : ''}
+                  </text>
+                </g>
               </g>
             )}
           </svg>
         )}
+      </div>
 
-        {/* Monospace Crosshair Readout Strip */}
-        <div className="mt-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-md flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums">
-          {hoverInfo ? (
-            <>
-              <div className="flex flex-wrap items-center gap-3 text-slate-700">
-                <span className="font-medium text-slate-900">
-                  {new Date(hoverInfo.ts).toLocaleString(undefined, {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  })}
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span>
-                  Glucose:{' '}
-                  <strong className="text-slate-900">
-                    {hoverInfo.glucose !== null
-                      ? `${formatGlucose(hoverInfo.glucose, unit)} ${unit}`
-                      : 'No reading'}
-                  </strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span className="text-violet-700">
-                  Est. IOB: {hoverInfo.iob.toFixed(2)}u
-                </span>
-              </div>
-              <div className="text-slate-600 truncate max-w-md">
-                {hoverInfo.nearbyMeal
-                  ? `Meal: ${hoverInfo.nearbyMeal.name} (${hoverInfo.nearbyMeal.carbsGrams}g)`
-                  : hoverInfo.nearbyInsulin
-                    ? `Insulin: ${hoverInfo.nearbyInsulin.units}u ${hoverInfo.nearbyInsulin.insulinType}`
-                    : 'Move cursor across chart to inspect points'}
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-between w-full text-slate-500">
-              <span>Hover across the chart to inspect glucose and IOB at any timestamp</span>
-              <span>
-                {meals.length} meals · {insulins.length} doses in window
-              </span>
-            </div>
+      {/* Compact Context Bar (only shows nearby meal/insulin info while tracing) */}
+      {(hoverInfo?.nearbyMeal || hoverInfo?.nearbyInsulin) && (
+        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 text-xs font-mono tabular-nums text-slate-700 flex items-center justify-between gap-3 shrink-0">
+          <span className="truncate">
+            {hoverInfo.nearbyMeal
+              ? `Meal nearby: ${hoverInfo.nearbyMeal.name} (${hoverInfo.nearbyMeal.carbsGrams}g carbs)`
+              : `Insulin nearby: ${hoverInfo.nearbyInsulin?.units}u ${hoverInfo.nearbyInsulin?.insulinType}`}
+          </span>
+        </div>
+      )}
+
+      {/* Bottom Legend Bar */}
+      <div className="px-3 sm:px-4 py-2 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 bg-blue-600 inline-block" />
+            <span>CGM</span>
+          </span>
+          {overlays.targetBand && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 bg-emerald-500/20 border border-emerald-600/30 inline-block" />
+              <span>Target ({unit === 'mg/dL' ? '70–180' : '3.9–10.0'})</span>
+            </span>
+          )}
+          {overlays.meals && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" />
+              <span>Meal</span>
+            </span>
+          )}
+          {overlays.insulins && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" />
+              <span>Insulin</span>
+            </span>
+          )}
+          {overlays.iobCurve && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-2 bg-violet-500/25 border-t border-violet-600 inline-block" />
+              <span>IOB</span>
+            </span>
           )}
         </div>
+        <span className="hidden sm:inline text-[11px] text-slate-400">
+          Trace graph for reading · Tap marker for 4h window
+        </span>
       </div>
 
       {/* Selected Event Inspector Drawer */}
       {(selectedMealAnalysis || selectedInsulinObj || selectedNoteObj) && (
-        <div className="px-4 lg:px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
+        <div className="px-4 lg:px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 shrink-0">
           {selectedMealAnalysis && (
             <>
               <div className="space-y-1">
