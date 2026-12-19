@@ -6,6 +6,7 @@ import {
   exportLibreViewCompatibleCsv,
   parseLibreViewCsv,
 } from '../utils/libreCsvParser';
+import { parseLibreViewPdf } from '../utils/librePdfParser';
 import { createSampleDataset } from '../data/sampleData';
 
 interface ImportExportViewProps {
@@ -33,16 +34,53 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
+  const [isParsing, setIsParsing] = useState(false);
   const [pendingCsv, setPendingCsv] = useState<{
     fileName: string;
     result: CsvParseResult;
+    sourceNote?: string;
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleCsvFile = async (file: File) => {
+  const handleImportFile = async (file: File) => {
     setErrorMessage(null);
     setStatusMessage(null);
+    const lowerName = file.name.toLowerCase();
+    const isPdf =
+      lowerName.endsWith('.pdf') || file.type === 'application/pdf';
+
+    if (isPdf) {
+      setIsParsing(true);
+      try {
+        const { result, pageCount, extractionMode } =
+          await parseLibreViewPdf(file);
+        if (result.errors.length > 0) {
+          setErrorMessage(result.errors.join(' '));
+          setPendingCsv(null);
+          return;
+        }
+        const modeLabel =
+          extractionMode === 'raw-csv'
+            ? 'raw CSV text'
+            : extractionMode === 'table-columns'
+              ? 'table columns'
+              : 'timestamp rows';
+        setPendingCsv({
+          fileName: file.name,
+          result,
+          sourceNote: `PDF (${pageCount} ${
+            pageCount === 1 ? 'page' : 'pages'
+          } · ${modeLabel})`,
+        });
+      } catch {
+        setErrorMessage('Could not read or parse the selected PDF file.');
+      } finally {
+        setIsParsing(false);
+      }
+      return;
+    }
+
     try {
       const text = await file.text();
       const parsed = parseLibreViewCsv(text);
@@ -128,12 +166,12 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      {/* Left 2 Columns: LibreView CSV Uploader */}
+      {/* Left 2 Columns: LibreView CSV / PDF Uploader */}
       <section className="lg:col-span-2 bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
-              Import LibreView Glucose CSV
+              Import LibreView CSV or PDF
             </h2>
             <p className="text-xs text-slate-500">
               Parsed 100% locally in your browser. Your health data never leaves this device.
@@ -161,7 +199,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
               e.preventDefault();
               setIsDragging(false);
               const file = e.dataTransfer.files?.[0];
-              if (file) handleCsvFile(file);
+              if (file) handleImportFile(file);
             }}
             className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
               isDragging
@@ -171,28 +209,31 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           >
             <Upload className="w-6 h-6 text-slate-400 mx-auto mb-2.5" />
             <p className="text-sm font-medium text-slate-900">
-              Drop your LibreView CSV export here
+              {isParsing
+                ? 'Extracting glucose data from PDF...'
+                : 'Drop your LibreView CSV or converted PDF here'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Supports US (`mg/dL`) and International (`mmol/L`) LibreView exports with Historic, Scan, Food, and Insulin columns
+              Supports US (mg/dL) and International (mmol/L) LibreView CSV exports as well as PDFs converted from CSV
             </p>
             <input
               ref={csvInputRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.pdf,text/csv,application/pdf"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) handleCsvFile(file);
+                if (file) handleImportFile(file);
                 e.target.value = '';
               }}
             />
             <button
               type="button"
+              disabled={isParsing}
               onClick={() => csvInputRef.current?.click()}
-              className="mt-4 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+              className="mt-4 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
-              Choose CSV File
+              {isParsing ? 'Parsing PDF...' : 'Choose CSV or PDF File'}
             </button>
           </div>
 
@@ -211,7 +252,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
             </div>
           )}
 
-          {/* Pending CSV Preview & Import Mode Selection */}
+          {/* Pending Import Preview & Mode Selection */}
           {pendingCsv && (
             <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -220,6 +261,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
                     Ready to Import: {pendingCsv.fileName}
                   </h3>
                   <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                    {pendingCsv.sourceNote ? `${pendingCsv.sourceNote} · ` : ''}
                     {pendingCsv.result.deviceInfo} · Unit:{' '}
                     {pendingCsv.result.detectedUnit} · Date format:{' '}
                     {pendingCsv.result.dateOrder}
@@ -336,7 +378,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
                 Open <span className="font-medium text-slate-800">Glucose History</span> (or click the blue <span className="font-medium text-slate-800">Download Glucose Data</span> button in the top right).
               </li>
               <li>
-                Complete the verification prompt and save the <span className="font-mono text-slate-800">.csv</span> file, then drop it above.
+                Complete the verification prompt and save the <span className="font-mono text-slate-800">.csv</span> file (or a <span className="font-mono text-slate-800">.pdf</span> converted from it), then drop it above.
               </li>
             </ol>
           </div>

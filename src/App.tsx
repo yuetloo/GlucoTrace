@@ -33,7 +33,7 @@ const NAV_ITEMS: ReadonlyArray<{ id: ActiveTab; label: string }> = [
   { id: 'summary', label: 'Summary' },
   { id: 'correlations', label: 'Correlations' },
   { id: 'logbook', label: 'Logbook' },
-  { id: 'import', label: 'Import CSV' },
+  { id: 'import', label: 'Import Data' },
 ];
 
 const STORAGE_KEY_DATA = 'glucotrace_dataset_v1';
